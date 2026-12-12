@@ -216,6 +216,23 @@ def build_model_bundle(cfg: Config, *, algorithm: AlgorithmRegistration) -> Mode
     if parts.target_head is not None and isinstance(parts.target_head, torch.nn.Module):
         parts.target_head.requires_grad_(False)
 
+    # Local addition: SPECFORGE_TRAINABLE_REGEX keeps only matching draft parameters trainable, e.g. to train
+    # newly initialised modules (DFlash2 conv/selector) on a frozen, converted backbone before a full
+    # fine-tune. The optimizer only takes parameters with requires_grad, so frozen ones get no updates.
+    import os
+    import re
+
+    trainable_regex = os.environ.get("SPECFORGE_TRAINABLE_REGEX")
+    if trainable_regex:
+        kept = frozen = 0
+        for name, param in draft_model.named_parameters():
+            param.requires_grad_(bool(re.search(trainable_regex, name)))
+            kept, frozen = (kept + param.numel(), frozen) if param.requires_grad else (kept, frozen + param.numel())
+        print(f"[trainable-regex] {trainable_regex!r}: trainable {kept / 1e6:.1f}M, frozen {frozen / 1e6:.1f}M params",
+              flush=True)
+        if kept == 0:
+            raise ValueError(f"SPECFORGE_TRAINABLE_REGEX={trainable_regex!r} matches no draft parameters")
+
     return ModelBundle(
         model=parts.model,
         draft_model=draft_model,
